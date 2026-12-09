@@ -1,10 +1,10 @@
 # Putting the native Cordis into Rebon
 
-Four changes, none of them to the vendored payload. Verified by
-`cargo test -p cordis-harness --test conformance -- --ignored`, which applies the resolver change
-below to a copy of `runtimes/node` and replaces the vendored bundle with a module that throws:
-compose-runtime's composition, agent-loop, dsh-tools, llm-turn and own-schedule-invoke suites
-end exactly as they do on the bundle.
+Four changes, none of them to the vendored payload; Rebon has made all four. Verified by
+`cargo test -p cordis-harness --test conformance -- --ignored`, which checks that Rebon's
+resolver carries the change below, copies `runtimes/node` and replaces the vendored bundle with
+a module that throws: compose-runtime's composition, agent-loop, dsh-tools, llm-turn and
+own-schedule-invoke suites end exactly as they do on the bundle.
 
 ## 1. Dependency
 
