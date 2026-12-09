@@ -2,17 +2,19 @@
 //! engine does not either, so they are collected — what hot reload needs.
 //!
 //! Boa as Verve runs it never clears a `WeakRef` (kept objects are not released between jobs),
-//! so collection is observed from Rust: each plugin captures a native-data object whose
-//! finalizer counts. Every scenario captures that object in a different place the engine holds
-//! (the plugin callback itself, a listener, an effect, a service, a child plugin, a fiber-local
-//! update listener) and is driven to disposal a different way.
+//! so collection is observed from Rust: each plugin captures a native-data object whose drop
+//! counts (the collector drops a dead object's native data when it finalizes it). Every scenario
+//! captures that object in a different place the engine holds (the plugin callback itself, a
+//! listener, an effect, a service, a child plugin, a fiber-local update listener) and is driven
+//! to disposal a different way.
 
 use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use boa_engine::object::{FunctionObjectBuilder, JsObject};
 use boa_engine::{JsData, NativeFunction, js_string};
-use boa_gc::{Finalize, Trace};
+use boa_heap::Trace;
 
 thread_local! {
     static COLLECTED: Cell<usize> = const { Cell::new(0) };
@@ -21,10 +23,10 @@ thread_local! {
 }
 
 #[derive(Trace, JsData)]
-struct Probe(#[unsafe_ignore_trace] u32);
+struct Probe(#[boa_heap(ignore)] u32);
 
-impl Finalize for Probe {
-    fn finalize(&self) {
+impl Drop for Probe {
+    fn drop(&mut self) {
         if GENERATION.with(Cell::get) == self.0 {
             COLLECTED.with(|collected| collected.set(collected.get() + 1));
         }
@@ -74,14 +76,16 @@ fn collected(native: bool, iteration: &str) -> usize {
     };
     {
         let context = runtime.context();
+        let realm = context.realm().clone();
         let make = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_fn_ptr(|_, _, _| {
+            &realm,
+            NativeFunction::from_fn_ptr(|_, _, context| {
                 let generation = GENERATION.with(Cell::get);
-                Ok(JsObject::from_proto_and_data(None, Probe(generation)).into())
+                let probe = Probe(generation);
+                Ok(JsObject::from_proto_and_data_in(None, probe, context.heap_mut()).into())
             }),
         )
-        .build();
+        .build_in(context.heap_mut());
         context
             .global_object()
             .set(js_string!("makeProbe"), make, false, context)
@@ -124,17 +128,22 @@ fn collected(native: bool, iteration: &str) -> usize {
         Some(0.),
         "every runtime left the registry"
     );
-    // Verve's collector frees lazily — a few dead objects per allocation — and what a native
-    // handle holds is let go once it is freed and the next native call buries it; so each round
-    // collects, allocates enough to free the last round's dead, and calls into the module.
+    collect_rounds(&mut runtime, "root.registry.size;");
+    COLLECTED.with(Cell::get)
+}
+
+/// Verve's collector frees lazily — a few dead objects per allocation — so each round collects,
+/// allocates enough to free the last round's dead, and runs `touch`.
+fn collect_rounds(runtime: &mut verve::Runtime, touch: &str) {
     for _ in 0..12 {
         runtime.collect_garbage();
         runtime
-            .eval("for (let i = 0; i < 2000; i++) ({ i }); root.registry.size;")
+            .eval(&format!(
+                "for (let i = 0; i < 2000; i++) ({{ i }}); {touch}"
+            ))
             .unwrap();
-        settle(&mut runtime);
+        settle(runtime);
     }
-    COLLECTED.with(Cell::get)
 }
 
 const SCENARIOS: &[&str] = &[
@@ -186,5 +195,62 @@ fn a_disposed_plugin_is_collected() {
             "no runtime outlives its plugins: {live:?}"
         );
         assert_eq!(live.pending_tasks, 0, "no task is left pending: {live:?}");
+    });
+}
+
+/// What binding code holds outside the heap is counted as a root, and the count is released
+/// when its owner is freed: a `JsObject` captured by a native closure, and one held by a
+/// native object's data, are collected once the function and the object are. (On Boa's old
+/// collector the release was skipped during a sweep and the captured object stayed rooted for
+/// good; `cordis-verve` parked such drops for later, and `boa_heap` needs none of it.)
+#[test]
+fn what_native_code_holds_is_released_with_its_owner() {
+    /// Native data holding a counted root: untraced, as binding handles are.
+    #[derive(Trace, JsData)]
+    #[allow(dead_code)]
+    struct Holder(#[boa_heap(ignore)] Rc<Kept>);
+    #[allow(dead_code)]
+    struct Kept(JsObject);
+
+    on_big_stack(|| {
+        COLLECTED.with(|collected| collected.set(0));
+        GENERATION.with(|generation| generation.set(generation.get() + 1));
+        let generation = GENERATION.with(Cell::get);
+        let mut runtime = verve::Runtime::new();
+        {
+            let context = runtime.context();
+            let realm = context.realm().clone();
+            let captured =
+                JsObject::from_proto_and_data_in(None, Probe(generation), context.heap_mut());
+            let held =
+                JsObject::from_proto_and_data_in(None, Probe(generation), context.heap_mut());
+            // SAFETY: the closure captures a counted root, which nothing needs to trace.
+            let native =
+                unsafe { NativeFunction::from_closure(move |_, _, _| Ok(captured.clone().into())) };
+            let function = FunctionObjectBuilder::new(&realm, native).build_in(context.heap_mut());
+            let holder = JsObject::from_proto_and_data_in(
+                None,
+                Holder(Rc::new(Kept(held))),
+                context.heap_mut(),
+            );
+            let global = context.global_object();
+            global
+                .set(js_string!("callback"), function, false, context)
+                .unwrap();
+            global
+                .set(js_string!("holder"), holder, false, context)
+                .unwrap();
+        }
+        collect_rounds(&mut runtime, "typeof callback;");
+        assert_eq!(COLLECTED.with(Cell::get), 0, "both are still reachable");
+        runtime
+            .eval("globalThis.callback = undefined; globalThis.holder = undefined;")
+            .unwrap();
+        collect_rounds(&mut runtime, "0;");
+        assert_eq!(
+            COLLECTED.with(Cell::get),
+            2,
+            "the closure's capture and the native data's root are both released"
+        );
     });
 }

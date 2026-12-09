@@ -107,7 +107,7 @@ fn impl_face(root: &Root<JsHost>, imp: &cordis::Impl<JsHost>) -> JsValue {
     let value = imp.value.borrow().clone();
     let check = imp.check.clone().unwrap_or_default();
     cx::with(|context| {
-        let object = JsObject::with_object_proto(context.intrinsics());
+        let object = cx::object(context);
         let _ = object.set(
             js_string!("name"),
             JsString::from(imp.name.as_str()),
@@ -125,7 +125,7 @@ fn effect_meta(effect: &Effect<JsHost>) -> JsValue {
     let children: Vec<JsValue> = effect.children().iter().map(effect_meta).collect();
     let children = array(children);
     cx::with(|context| {
-        let object = JsObject::with_object_proto(context.intrinsics());
+        let object = cx::object(context);
         let _ = object.set(
             js_string!("label"),
             JsString::from(effect.label()),
@@ -158,7 +158,7 @@ fn create_root(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
     *host.root_ctx.borrow_mut() = Some(ctx.clone());
     let root = Root::new(host);
     root.set_ctx(ctx);
-    Ok(JsObject::from_proto_and_data(None, RootHandle::new(root)).into())
+    Ok(cx::with(|context| cx::native_object(context, RootHandle::new(root))).into())
 }
 
 fn root_fiber(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
@@ -210,7 +210,7 @@ fn fiber_inject(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
     let fiber = fiber_of(&arg(args, 0))?;
     let inject: Vec<(String, Option<JsValue>)> = fiber.inject().to_vec();
     cx::with(|context| {
-        let object = JsObject::with_null_proto();
+        let object = cx::bare_object(context);
         for (name, config) in inject {
             object.set(
                 JsString::from(name),
@@ -244,7 +244,7 @@ fn store_object(
         .map(|(name, imp)| (name.clone(), impl_face(root, imp)))
         .collect();
     cx::with(|context| {
-        let object = JsObject::with_null_proto();
+        let object = cx::bare_object(context);
         for (name, face) in faces {
             object.set(JsString::from(name), face, false, context)?;
         }
@@ -471,7 +471,7 @@ fn hooks(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
                     let callback = hook.callback.to_value(host, "");
                     let ctx: JsValue = hook.ctx.clone().into();
                     cx::with(|context| {
-                        let object = JsObject::with_object_proto(context.intrinsics());
+                        let object = cx::object(context);
                         let _ = object.set(js_string!("ctx"), ctx, false, context);
                         let _ = object.set(js_string!("callback"), callback, false, context);
                         let _ = object.set(js_string!("global"), hook.global, false, context);
@@ -484,7 +484,7 @@ fn hooks(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
         })
         .collect();
     cx::with(|context| {
-        let object = JsObject::with_null_proto();
+        let object = cx::bare_object(context);
         for (name, entries) in table {
             let list = JsArray::from_iter(entries, context);
             let key = name.to_property_key(context)?;
@@ -627,7 +627,7 @@ fn prop(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
         ),
     };
     cx::with(|context| {
-        let object = JsObject::with_object_proto(context.intrinsics());
+        let object = cx::object(context);
         object.set(
             js_string!("type"),
             JsString::from(prop.kind()),
@@ -741,7 +741,7 @@ fn store(_: &JsValue, args: &[JsValue]) -> JsResult<JsValue> {
         .map(|(key, imp)| (key.clone(), impl_face(&root, imp)))
         .collect();
     cx::with(|context| {
-        let object = JsObject::with_null_proto();
+        let object = cx::bare_object(context);
         for (key, face) in faces {
             match key {
                 JsKey::Symbol(symbol) => object.set(symbol, face, false, context)?,
@@ -902,7 +902,7 @@ const OPS: &[(&str, usize, Op)] = &[
 
 /// The ops object handed to `cordis.js`.
 pub(crate) fn ops(context: &mut Context) -> JsResult<JsObject> {
-    let object = JsObject::with_null_proto();
+    let object = cx::bare_object(context);
     for (name, length, op) in OPS {
         let op = *op;
         let function = make_fn(context, name, *length, op);

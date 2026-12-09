@@ -14,7 +14,6 @@ mod cx;
 mod host;
 mod ops;
 mod rust;
-mod sweep;
 
 use std::rc::Rc;
 
@@ -107,7 +106,7 @@ fn build(context: &mut Context) -> JsResult<JsValue> {
             let source = source.as_deref().unwrap_or(CORDIS_JS);
             let factory = context.eval(Source::from_bytes(source))?;
             let ops = ops::ops(context)?;
-            let keys = JsObject::with_null_proto();
+            let keys = cx::bare_object(context);
             keys.set(js_string!("handle"), statics.handle.clone(), false, context)?;
             keys.set(js_string!("root"), statics.root.clone(), false, context)?;
             keys.set(js_string!("ctx"), statics.ctx.clone(), false, context)?;

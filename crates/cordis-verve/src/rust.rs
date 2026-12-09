@@ -143,7 +143,7 @@ impl Ctx {
     /// A plain object with these properties.
     pub fn object(&self, properties: &[(&str, JsValue)]) -> JsResult<JsValue> {
         cx::with(|context| {
-            let object = JsObject::with_object_proto(context.intrinsics());
+            let object = cx::object(context);
             for (key, value) in properties {
                 object.set(JsString::from(*key), value.clone(), false, context)?;
             }
@@ -154,7 +154,7 @@ impl Ctx {
 
 /// The JS plugin object for `plugin`: `{ name, inject, apply }`.
 pub fn plugin_object(context: &mut Context, plugin: Rc<dyn RustPlugin>) -> JsResult<JsObject> {
-    let object = JsObject::with_object_proto(context.intrinsics());
+    let object = cx::object(context);
     let name = JsString::from(plugin.name());
     let inject: Vec<JsValue> = plugin
         .inject()
@@ -191,7 +191,7 @@ pub fn define_plugin(
         let made = cx::enter(context, || -> JsResult<JsObject> {
             let object = cx::with(|context| plugin_object(context, plugin))?;
             cx::with(|context| -> JsResult<JsObject> {
-                let exports = JsObject::with_null_proto();
+                let exports = cx::bare_object(context);
                 for key in ["name", "inject", "apply"] {
                     let value = object.get(JsString::from(key), context)?;
                     exports.set(JsString::from(key), value, false, context)?;

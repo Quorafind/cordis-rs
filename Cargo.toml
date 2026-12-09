@@ -17,14 +17,15 @@ cordis-verve = { path = "crates/cordis-verve" }
 # workspace never uses, so the default feature is left out.
 verve = { git = "https://github.com/Quorafind/verve.git", branch = "main", default-features = false }
 boa_engine = { version = "0.22.0", default-features = false, features = ["annex-b"] }
-boa_gc = "0.22.0"
+boa_heap = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
 
-# Boa as Verve carries it, and as Verve's own root `Cargo.toml` patches it: all seven
-# crates from the same tree, never a mix of patched and unpatched engine/GC crates.
+# Boa as Verve carries it, and as Verve's own root `Cargo.toml` patches it: the six crates
+# it patches, from the same tree as `verve` and `boa_heap` above, never a mix of patched and
+# unpatched engine crates. The rest of Boa (`boa_jit_abi`, `boa_masm`, `boa_mir`, `boa_regex`)
+# is reached by `boa_engine` as path dependencies inside that same tree, so it needs no entry.
 [patch.crates-io]
 boa_ast = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
 boa_engine = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
-boa_gc = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
 boa_interner = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
 boa_macros = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
 boa_parser = { git = "https://github.com/Quorafind/verve.git", branch = "main" }
@@ -37,7 +38,15 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.boa_ast]
 opt-level = 3
-[profile.dev.package.boa_gc]
+[profile.dev.package.boa_heap]
+opt-level = 3
+[profile.dev.package.boa_jit_abi]
+opt-level = 3
+[profile.dev.package.boa_masm]
+opt-level = 3
+[profile.dev.package.boa_mir]
+opt-level = 3
+[profile.dev.package.boa_regex]
 opt-level = 3
 [profile.dev.package.boa_interner]
 opt-level = 3

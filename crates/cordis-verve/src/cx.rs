@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 
 use boa_engine::Context;
+use boa_engine::object::{JsObject, NativeObject};
 
 thread_local! {
     static STACK: RefCell<Vec<*mut Context>> = const { RefCell::new(Vec::new()) };
@@ -28,8 +29,6 @@ impl Drop for Guard {
 
 /// Runs `f` with `context` recorded as the one the engine reaches.
 pub(crate) fn enter<R>(context: &mut Context, f: impl FnOnce() -> R) -> R {
-    // What the last collection freed out from under native code is dropped now, outside it.
-    crate::sweep::bury();
     STACK.with(|stack| stack.borrow_mut().push(context as *mut Context));
     let _guard = Guard;
     let result = f();
@@ -62,4 +61,27 @@ pub(crate) fn try_with<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R> {
         return None;
     }
     Some(with(f))
+}
+
+// Every object the binding makes is allocated in the context's own heap. Boa's constructors
+// that take no heap (`JsObject::with_null_proto()`, `JsObject::from_proto_and_data`,
+// `FunctionObjectBuilder::build`) allocate in a thread-local fallback heap that the context's
+// collector knows nothing of: after `Context::collect_gc` such an object has lost its
+// properties. These three (and `host::make_fn`, for functions) are the binding's only ways
+// to make an object.
+
+/// A new ordinary object with `Object.prototype` as its prototype.
+pub(crate) fn object(context: &mut Context) -> JsObject {
+    let prototype = context.intrinsics().constructors().object().prototype();
+    JsObject::with_object_proto_in(prototype, context.heap_mut())
+}
+
+/// A new ordinary object with a null prototype.
+pub(crate) fn bare_object(context: &mut Context) -> JsObject {
+    JsObject::with_null_proto_in(context.heap_mut())
+}
+
+/// A new object with a null prototype that carries `data`.
+pub(crate) fn native_object<T: NativeObject>(context: &mut Context, data: T) -> JsObject {
+    JsObject::from_proto_and_data_in(None, data, context.heap_mut())
 }

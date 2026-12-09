@@ -18,8 +18,10 @@ verve = { git = "https://github.com/Quorafind/verve.git", branch = "main", defau
 ```
 
 (and drop cordis-rs's `[patch.crates-io]` only if building it standalone against git — Rebon's
-own `[patch.crates-io]` already points every `boa_*` crate at Verve's tree, which is what
-`cordis-verve`'s `boa_engine`/`boa_gc = "=0.22.0"` need.) Then in Rebon's root `Cargo.toml`:
+own `[patch.crates-io]` already points every `boa_*` crate it names at Verve's tree, which is
+what `cordis-verve`'s `boa_engine = "0.22.0"` needs; `boa_heap` is taken from the same
+repository directly, so every Boa crate is the one revision of `verve`.) Then in Rebon's root
+`Cargo.toml`:
 
 ```toml
 [workspace.dependencies]

@@ -139,8 +139,8 @@ asked it to make.
 
 ### Rooting and leaks (Boa GC vs Rust ownership)
 
-Boa's collector treats a `Gc` pointer held outside the heap (in an `Rc`, in a Rust struct) as
-a root. The engine holds JS values (contexts, listeners, configs, disposers, services), and JS
+Boa's collector (`boa_heap`) counts a `JsObject` or `JsValue` held outside the heap (in an
+`Rc`, in a Rust struct) as a root. The engine holds JS values (contexts, listeners, configs, disposers, services), and JS
 holds the engine (handles inside native-data objects), so a cycle through Rust is never
 collected. The rule that keeps this bounded:
 
@@ -155,11 +155,17 @@ collected. The rule that keeps this bounded:
 - **native → native** upward edges are weak (fiber → root), downward strong (root → registry
   → fibers). Where upstream leaves a cycle for the collector (a deleted runtime still listing
   its fibers; a runtime face re-made after deletion), the engine cuts it explicitly.
-- **Drops during a sweep are deferred.** Boa skips the reference-count decrement of a `Gc`
-  dropped while it frees objects; a `JsValue` owned by a freed handle or by a freed native
-  closure's captures would therefore stay rooted forever. Both are wrapped in `SweepSafe`
-  (`cordis-verve/src/sweep.rs`), which parks such contents and drops them at the next native
-  call. See `verve-needs.md` §1.
+- **Drops during a collection need no care.** A root is a slot in the heap's global table
+  whose count every drop releases, whenever it happens: `boa_heap` finalizes a dead object by
+  dropping its native data and a native function's closure, with the roots they hold still
+  counted. A `JsValue` owned by a freed handle or by a freed closure's captures is therefore
+  released with its owner. (On Boa's old collector the release was skipped during a sweep, and
+  `cordis-verve` parked such drops in a graveyard; see `verve-needs.md` §1.)
+- **Objects are made in the context's heap.** Boa's constructors that take no heap
+  (`JsObject::with_null_proto()`, `from_proto_and_data`, `FunctionObjectBuilder::build`)
+  allocate in a thread-local fallback heap the context's collector does not know: after a
+  collection such an object has lost its properties. `cx::object`, `cx::bare_object` and
+  `cx::native_object` are the binding's only constructors.
 
 So unloading a plugin releases its code and closures — what hot reload needs;
 `cordis-verve/tests/release.rs` checks it six ways. What is not collected is a **root

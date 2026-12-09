@@ -14,13 +14,12 @@ use boa_engine::{
     Context, JsError, JsNativeError, JsResult, JsString, JsSymbol, JsValue, NativeFunction,
     js_string,
 };
-use boa_gc::{Finalize, Trace};
+use boa_heap::Trace;
 use cordis::host::{AsyncEffectIter, EffectIter, EffectValue, ErrorKind, Host, NativeFn};
 use cordis::task::{Deferred, LocalBoxFuture, Scope, Task};
 use cordis::{Disposer, Effect, Fiber, Runtime};
 
 use crate::cx;
-use crate::sweep::SweepSafe;
 
 /// The private symbols the engine and `cordis.js` share, and what is fetched once.
 pub(crate) struct Statics {
@@ -57,16 +56,17 @@ impl JsKey {
     }
 }
 
-/// Native objects carried by faces. What they hold is dropped when the collector frees them,
-/// so it is sweep-safe (see [`crate::sweep`]).
+/// Native objects carried by faces. What they hold is dropped when the collector frees them:
+/// the `JsValue`s inside are counted roots, and dropping one releases its count even then
+/// (`boa_heap` finalizes a dead cell's payload by dropping it, with the roots still counted).
 macro_rules! handle {
     ($name:ident, $inner:ty) => {
-        #[derive(Trace, Finalize, boa_engine::JsData)]
-        pub(crate) struct $name(#[unsafe_ignore_trace] pub(crate) SweepSafe<$inner>);
+        #[derive(Trace, boa_engine::JsData)]
+        pub(crate) struct $name(#[boa_heap(ignore)] pub(crate) $inner);
 
         impl $name {
             pub(crate) fn new(value: $inner) -> Self {
-                Self(SweepSafe::new(value))
+                Self(value)
             }
         }
     };
@@ -95,20 +95,19 @@ pub(crate) fn make_fn(
     length: usize,
     f: impl Fn(&JsValue, &[JsValue]) -> JsResult<JsValue> + 'static,
 ) -> JsObject {
-    // The captures are dropped when the function object is freed, during a sweep: sweep-safe.
-    let f = SweepSafe::new(f);
     // SAFETY: the closure captures only Rust state and rooted `JsValue`s; Boa's collector
     // treats a value held outside its heap as a root, so nothing it captures can be freed
     // while it is alive. (A cycle through it is never collected; the engine cuts those.)
     let native = unsafe {
         NativeFunction::from_closure(move |this, args, context| {
-            cx::enter(context, || (*f)(this, args))
+            cx::enter(context, || f(this, args))
         })
     };
-    FunctionObjectBuilder::new(context.realm(), native)
+    let realm = context.realm().clone();
+    FunctionObjectBuilder::new(&realm, native)
         .name(JsString::from(name))
         .length(length)
-        .build()
+        .build_in(context.heap_mut())
         .into()
 }
 
@@ -334,7 +333,8 @@ impl JsHost {
         }
         let callback = runtime.callback().clone();
         let schema = runtime.schema().cloned().unwrap_or_default();
-        let handle = JsObject::from_proto_and_data(None, RuntimeHandle::new(runtime.clone()));
+        let handle =
+            cx::with(|context| cx::native_object(context, RuntimeHandle::new(runtime.clone())));
         let face = self
             .helper("makeRuntime", &[handle.into(), callback, schema])
             .unwrap_or_default();
@@ -398,7 +398,8 @@ impl Host for JsHost {
         if let Some(face) = fiber.face() {
             return face;
         }
-        let handle = JsObject::from_proto_and_data(None, FiberHandle::new(fiber.clone()));
+        let handle =
+            cx::with(|context| cx::native_object(context, FiberHandle::new(fiber.clone())));
         let face = self
             .helper("makeFiber", &[handle.into()])
             .unwrap_or_default();
@@ -416,7 +417,8 @@ impl Host for JsHost {
         if let Some(face) = effect.face() {
             return face;
         }
-        let handle = JsObject::from_proto_and_data(None, EffectHandle::new(effect.clone()));
+        let handle =
+            cx::with(|context| cx::native_object(context, EffectHandle::new(effect.clone())));
         let face = self
             .helper("makeEffect", &[handle.into()])
             .unwrap_or_default();
